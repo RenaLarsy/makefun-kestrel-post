@@ -1,5 +1,9 @@
 # Kestrel Post — a dawn mail run
 
+[![make.fun · best-flight-game-20261219-1200](https://make.fun/badge/best-flight-game-20261219-1200.svg)](https://make.fun/bounty/best-flight-game-20261219-1200?utm_source=github&utm_medium=readme&utm_campaign=best-flight-game-20261219-1200)
+[![rank](https://make.fun/badge/best-flight-game-20261219-1200/RenaLarsy/makefun-kestrel-post/rank.svg)](https://make.fun/bounty/best-flight-game-20261219-1200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-flight-game-20261219-1200)
+[![reward](https://make.fun/badge/best-flight-game-20261219-1200/RenaLarsy/makefun-kestrel-post/reward.svg)](https://make.fun/bounty/best-flight-game-20261219-1200?utm_source=github&utm_medium=readme&utm_campaign=best-flight-game-20261219-1200)
+
 A complete flight game in plain static files: fly the mail plane *Kestrel*
 over a waking archipelago at sunrise. Software 3D on a 2D canvas — no
 libraries, no network, no build step. Open `game/index.html` through any
