@@ -1,419 +1,425 @@
-// main.js — Kestrel Post game loop and state machine. Wires the archipelago,
-// flight model, missions, renderer, HUD, cockpit, screens, input and sound
-// into one dawn mail run: title -> fly the job -> debrief -> fly again.
+// EMBERLINE — Volcano Storm Sorties. Game loop, input, mission rules,
+// feats, synthesized sound, and the deterministic ?shot= scenes the entry
+// screenshots are rendered from (the real game, posed — never mock-ups).
 
-import { clamp, attitudeBasis, makeRng } from './math3d.js';
-import { terrainHeight, RUNWAY } from './archipelago.js';
-import { createPlaneState, stepFlight } from './flight-model.js';
-import {
-  MISSIONS, createMissionState, updateMission, scoreCrateLanding, noteTouchdown,
-} from './missions.js';
-import { createWorld, renderScene } from './renderer3d.js';
-import { drawHud } from './hud-instruments.js';
-import { drawCockpit } from './cockpit-view.js';
-import { drawTitle, drawPause, drawDebrief } from './screens.js';
-import { InputControls } from './input-controls.js';
-import { SoundEngine } from './sound-engine.js';
-import { applyShotScene } from './screenshot-scenes.js';
+import { RINGS, GATES, PADS, terrainHeight } from './world.js';
+import { REFITS, FEATS, newPlane, stepFlight, forward, agl } from './flight.js';
+import { makeCamera, drawSky, drawWorld, drawRing, drawPlane, drawWeather, projector } from './render.js';
+import { drawHud, drawCockpit } from './hud.js';
+import { SORTIES, drawTitle, drawDebrief, drawPause } from './screens.js';
 
-const canvas = document.getElementById('game');
+const canvas = document.getElementById('sky');
 const ctx = canvas.getContext('2d');
-const WIDTH = canvas.width;
-const HEIGHT = canvas.height;
+let W = canvas.width, H = canvas.height;
+function resize() {
+  canvas.width = Math.min(1600, innerWidth);
+  canvas.height = Math.min(1000, innerHeight);
+  W = canvas.width; H = canvas.height;
+}
+addEventListener('resize', resize);
+resize();
 
-const game = {
-  world: createWorld(),
-  mode: 'title', // title | flying | paused | debrief
-  plane: createPlaneState({ pos: [-1500, 270, -150], heading: 90, speed: 52, throttle: 0.66, gearDown: false, onGround: false }),
-  mission: createMissionState('free'),
-  selectedMission: 'rings',
-  hoverMission: null,
-  titleCards: [],
-  cameraMode: 'chase',
-  cameraShift: 0,
-  camPos: null,
-  camSnap: true,
-  controls: { pitch: 0, roll: 0, throttleDelta: 0 },
-  crates: [],
-  particles: [],
-  banner: null,
-  time: 0,
-  frameDt: 1 / 60,
-  crateCooldown: 0,
-  crashTimer: 0,
-  debriefTimer: 0,
-  alwaysBoat: false,
-  shotName: null,
+const state = {
+  mode: 'title', // title | fly | pause | debrief
+  sortie: 0, refitIndex: 0, refit: REFITS[0],
+  plane: null, camera: 'chase', t: 0, elapsed: 0, score: 0,
+  targetIndex: 0, pods: [], podsLeft: 6, streak: 0,
+  feats: new Set(), newFeats: [], toast: null, debrief: null,
+  storm: 0, lightning: 0, bolt: null, bestLanding: null,
+  input: { pitch: 0, bank: 0, throttle: 0, brake: false },
+  sortieName: SORTIES[0].name, objective: '',
+  thermalClimb: 0, knifeTime: 0, finished: false,
 };
-game.plane.roll = 16;
-game.plane.pitch = 1;
+state.plane = newPlane(state.refit);
+poseTitlePlane();
 
-const input = new InputControls(canvas);
-const sound = new SoundEngine();
-input.onAnyGesture = () => sound.ensure();
-input.onHover = (x, y) => {
-  const card = game.titleCards.find((c) => x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h);
-  game.hoverMission = card ? card.id : null;
-};
-input.onClick = (x, y) => {
-  if (game.mode !== 'title') return;
-  const card = game.titleCards.find((c) => x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h);
-  if (card) {
-    game.selectedMission = card.id;
-    sound.uiClick();
-    startMission(card.id);
-  }
-};
-
-const rng = makeRng(20261219);
-function spawnParticles(pos, count, opts) {
-  for (let i = 0; i < count; i++) {
-    const a = rng() * Math.PI * 2;
-    const spread = opts.spread ?? 6;
-    game.particles.push({
-      pos: [pos[0] + (rng() - 0.5) * 3, pos[1] + rng() * 2, pos[2] + (rng() - 0.5) * 3],
-      vel: [
-        Math.cos(a) * spread * rng() + (opts.vx || 0),
-        (opts.vy ?? 5) * (0.4 + rng()),
-        Math.sin(a) * spread * rng() + (opts.vz || 0),
-      ],
-      life: 0,
-      maxLife: (opts.life ?? 1.1) * (0.6 + rng() * 0.8),
-      size: opts.size ?? 2.6,
-      col: opts.cols[(rng() * opts.cols.length) | 0],
-      alpha: opts.alpha ?? 0.75,
-      grav: opts.grav ?? -2.5,
-      drag: opts.drag ?? 0.6,
-    });
-  }
-  if (game.particles.length > 420) game.particles.splice(0, game.particles.length - 420);
+function poseTitlePlane() {
+  // The title screen flies itself: a slow orbit over the lava river so the
+  // first thing a player sees is the burning island, not a menu void.
+  const a = state.t * 0.045;
+  const p = state.plane;
+  p.x = Math.cos(a) * 1150; p.z = -250 + Math.sin(a) * 1150;
+  p.y = 560 + Math.sin(state.t * 0.3) * 40;
+  p.heading = Math.atan2(-Math.sin(a), Math.cos(a)) + Math.PI;
+  p.bank = -0.42; p.pitch = 0.0; p.speed = 56; p.throttle = 0.7; p.gear = false;
 }
 
-function showBanner(text, sub, col, hold = 2.8) {
-  game.banner = { text, sub, col, until: game.time + hold };
-}
+const keys = new Set();
+addEventListener('keydown', (e) => {
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
+  if (e.repeat) return;
+  keys.add(e.code);
+  ensureAudio();
+  handleKey(e.code);
+});
+addEventListener('keyup', (e) => keys.delete(e.code));
+canvas.addEventListener('pointerdown', () => {
+  ensureAudio();
+  if (state.mode === 'title') startSortie();
+});
 
-function startMission(id) {
-  const fuel = id === 'rescue' ? 68 : id === 'mail' ? 82 : id === 'rings' ? 92 : 100;
-  game.mission = createMissionState(id);
-  game.plane = createPlaneState({
-    pos: [RUNWAY.x1 + 55, RUNWAY.y + 2.2, RUNWAY.z],
-    heading: 90, speed: 0, throttle: 0, fuel, gearDown: true, onGround: true,
-  });
-  game.crates = [];
-  game.particles = [];
-  game.banner = null;
-  game.crashTimer = 0;
-  game.debriefTimer = 0;
-  game.cameraMode = 'chase';
-  game.cameraShift = 0;
-  game.cameraBack = 0;
-  game.cameraDrop = 0;
-  game.camSnap = true;
-  game.mode = 'flying';
-  const def = MISSIONS.find((m) => m.id === id);
-  showBanner(def.name, 'R for throttle — pull gently at 52 kt to rotate', '#ffb02e', 4.2);
+function handleKey(code) {
+  if (state.mode === 'title') {
+    if (code >= 'Digit1' && code <= 'Digit4') state.sortie = Number(code.slice(5)) - 1;
+    if (code === 'KeyQ') {
+      state.refitIndex = (state.refitIndex + 1) % REFITS.length;
+      state.refit = REFITS[state.refitIndex];
+    }
+    if (code === 'Enter') startSortie();
+    return;
+  }
+  if (state.mode === 'debrief') {
+    if (code === 'Enter') startSortie();
+    if (code === 'Escape') toTitle();
+    return;
+  }
+  if (code === 'KeyP') state.mode = state.mode === 'pause' ? 'fly' : 'pause';
+  if (code === 'Escape') toTitle();
+  if (state.mode !== 'fly') return;
+  const p = state.plane;
+  if (code === 'KeyC') state.camera = state.camera === 'chase' ? 'cockpit' : 'chase';
+  if (code === 'KeyG') { p.gear = !p.gear; toast(p.gear ? 'Gear down ▽' : 'Gear up △'); }
+  if (code === 'KeyB') { p.flaps = !p.flaps; toast(p.flaps ? 'Flaps out — slower stall' : 'Flaps in'); }
+  if (code === 'Space') dropPod();
 }
 
 function toTitle() {
-  game.mode = 'title';
-  game.mission = createMissionState('free');
-  game.plane = createPlaneState({
-    pos: [-1500, 270, -150], heading: 90, speed: 52, throttle: 0.66, gearDown: false, onGround: false,
-  });
-  game.plane.roll = 16;
-  game.crates = [];
-  game.particles = [];
-  game.banner = null;
-  game.cameraMode = 'chase';
-  game.cameraShift = 0;
-  game.camSnap = true;
-  sound.silence();
+  state.mode = 'title';
+  state.storm = 0; state.lightning = 0; state.pods = [];
+  state.plane = newPlane(state.refit);
 }
 
-function dropCrate() {
-  const { plane, mission } = game;
-  if (mission.id !== 'mail') {
-    showBanner('No crates aboard', 'Mail Drop carries the post — this job is flying only', '#7fe3e0', 2.2);
+function startSortie() {
+  state.refit = REFITS[state.refitIndex];
+  state.plane = newPlane(state.refit);
+  state.mode = 'fly';
+  state.elapsed = 0; state.score = 0; state.targetIndex = 0;
+  state.pods = []; state.podsLeft = 6; state.streak = 0;
+  state.newFeats = []; state.bestLanding = null; state.finished = false;
+  state.thermalClimb = 0; state.knifeTime = 0;
+  state.storm = state.sortie === 2 ? 1 : 0.18;
+  state.sortieName = SORTIES[state.sortie].name;
+  toast(`${state.sortieName} — ${SORTIES[state.sortie].brief.split('.')[0]}`);
+  chime(520);
+}
+
+function toast(text) { state.toast = { text, at: state.t }; }
+
+function earnFeat(id) {
+  if (state.feats.has(id)) return;
+  state.feats.add(id);
+  const feat = FEATS.find(([f]) => f === id);
+  state.newFeats.push(feat[1]);
+  toast(`✦ FEAT — ${feat[1]}: ${feat[2]}`);
+  state.score += 150;
+  chime(880);
+}
+
+function dropPod() {
+  if (state.sortie !== 1 || state.podsLeft <= 0) {
+    if (state.sortie === 1) toast('Pods empty — land and refit');
     return;
   }
-  if (plane.onGround) return;
-  if (mission.cratesAboard <= 0) {
-    showBanner('Hold empty', 'All crates dropped — land and press ENTER to refly', '#ff8a7a', 2.6);
-    return;
-  }
-  if (game.crateCooldown > 0) return;
-  game.crateCooldown = 0.9;
-  mission.cratesAboard--;
-  const basis = attitudeBasis(plane.heading, plane.pitch, plane.roll);
-  game.crates.push({
-    pos: [plane.pos[0] - basis.up[0] * 2.4, plane.pos[1] - basis.up[1] * 2.4, plane.pos[2] - basis.up[2] * 2.4],
-    vel: [basis.fwd[0] * plane.speed * 0.94, plane.vspeed - 1, basis.fwd[2] * plane.speed * 0.94],
-    landed: false,
-    seed: rng() * 10,
-    releaseSpeed: plane.speed,
-    releaseAlt: plane.pos[1] - Math.max(0, terrainHeight(plane.pos[0], plane.pos[2])),
+  const p = state.plane;
+  const [fx, fz] = forward(p);
+  state.pods.push({
+    x: p.x, y: p.y - 4, z: p.z,
+    vx: fx * p.speed, vy: p.vy - 2, vz: fz * p.speed, landed: false, scored: false,
   });
-  sound.crateRelease();
+  state.podsLeft--;
+  toast(`Pod away — ${state.podsLeft} left`);
 }
 
-function updateCrates(dt) {
-  for (const crate of game.crates) {
-    if (crate.landed) continue;
-    // Parachute: horizontal speed bleeds off, descent settles near 6.5 m/s,
-    // and the dawn westerly drifts her east — aim upwind of the pad.
-    crate.vel[0] += (2.6 - crate.vel[0]) * dt * 0.55;
-    crate.vel[2] += (0.4 - crate.vel[2]) * dt * 0.55;
-    crate.vel[1] += (-6.5 - crate.vel[1]) * dt * 1.4;
-    crate.pos[0] += crate.vel[0] * dt;
-    crate.pos[1] += crate.vel[1] * dt;
-    crate.pos[2] += crate.vel[2] * dt;
-    const groundY = Math.max(0, terrainHeight(crate.pos[0], crate.pos[2])) + 1.8;
-    if (crate.pos[1] <= groundY) {
-      crate.pos[1] = groundY;
-      crate.landed = true;
-      const result = scoreCrateLanding(game.mission, crate, game.time);
-      sound.crateThud(result.scored);
-      spawnParticles(crate.pos, result.scored ? 26 : 14, {
-        cols: result.scored ? ['#ffd98a', '#5ee08a', '#fdf3dd'] : ['#c9b18a', '#8a7a5c'],
-        spread: 5, vy: 6, size: 2.4, life: 1.2,
-      });
-      if (result.completedNow) {
-        sound.completeFanfare();
-        showBanner('MAIL DELIVERED', 'Land her gently, then ENTER for the debrief', '#5ee08a', 4);
+function finishSortie(title, verdict, gradeOverride) {
+  if (state.finished) return;
+  state.finished = true;
+  earnFeat('nightowl');
+  const targets = state.sortie === 0 ? `${state.targetIndex}/8 rings`
+    : state.sortie === 2 ? `${state.targetIndex}/6 gates`
+    : state.sortie === 1 ? `${state.targetIndex}/3 pads` : 'free flight';
+  const par = [150, 180, 165, 9999][state.sortie];
+  let grade = gradeOverride;
+  if (!grade) {
+    const complete = state.sortie === 3 || state.targetIndex >= [8, 3, 6][state.sortie];
+    grade = !complete ? 'C' : state.elapsed <= par && state.plane.hull > 70 ? 'S'
+      : state.elapsed <= par * 1.25 ? 'A' : 'B';
+  }
+  state.debrief = {
+    title, verdict, grade, time: state.elapsed, score: state.score, targets,
+    landing: state.bestLanding, hull: state.plane.hull, fuel: state.plane.fuel,
+    newFeats: [...state.newFeats],
+  };
+  state.mode = 'debrief';
+  chime(grade === 'S' || grade === 'A' ? 990 : 440);
+}
+
+function updateMissions(dt) {
+  const p = state.plane;
+  state.objective = SORTIES[state.sortie].objective(state);
+  const rings = state.sortie === 0 ? RINGS : state.sortie === 2 ? GATES : null;
+  if (rings && state.targetIndex < rings.length) {
+    const ring = rings[state.targetIndex];
+    const d = Math.hypot(p.x - ring.x, p.y - ring.y, p.z - ring.z);
+    if (d < 44) {
+      const centre = d < 12;
+      state.score += centre ? 400 : 220;
+      state.streak++;
+      toast(centre ? `◎ DEAD CENTRE +400` : `◎ Ring ${state.targetIndex + 1} cleared +220`);
+      earnFeat('first-ring');
+      if (d < 12) earnFeat('centreline');
+      if (state.streak >= 3) earnFeat('streak');
+      if (state.sortie === 2) earnFeat('storm');
+      state.targetIndex++;
+      chime(centre ? 1040 : 760);
+      if (state.targetIndex >= rings.length) {
+        toast('All targets cleared — land on runway 09/27 to finish');
       }
     }
   }
-}
-
-function handleFlightEvents(events) {
-  const { plane, mission } = game;
-  for (const ev of events) {
-    if (ev.type === 'touchdown') {
-      sound.touchdown(ev.sinkRate);
-      spawnParticles([plane.pos[0], plane.pos[1] - 1.6, plane.pos[2]], 22, {
-        cols: ['#e8dcc0', '#c9b18a', '#ffffff'], spread: 7, vy: 3.4, size: 3, life: 1,
-        vx: -Math.sin(plane.heading * Math.PI / 180) * plane.speed * 0.24,
-        vz: Math.cos(plane.heading * Math.PI / 180) * plane.speed * 0.24,
-      });
-      showBanner(`${ev.grade} — ${ev.label}`,
-        `sink ${ev.sinkRate.toFixed(1)} m/s · ${Math.round(ev.centreOffset)} m off centreline · score ${ev.score}`,
-        ev.score >= 80 ? '#5ee08a' : ev.score >= 55 ? '#ffb02e' : '#ff8a7a', 3.4);
-      const outcome = noteTouchdown(mission, plane, ev, game.time);
-      if (outcome === 'complete') {
-        sound.completeFanfare();
-        game.debriefTimer = 2.6;
-      }
-    } else if (ev.type === 'liftoff') {
-      sound.liftoff();
-      if (mission.id === 'rings') showBanner('AIRBORNE', 'Ring 1 is east, climbing — follow the amber diamond', '#ffb02e', 3);
-    } else if (ev.type === 'stall-start') {
-      showBanner('STALL', 'Nose down, throttle up — let her fly again', '#ff5040', 2);
-    } else if (ev.type === 'fuel-empty') {
-      showBanner('ENGINE OUT', 'Tank dry — glide her somewhere soft, gear down', '#ff5040', 4);
-    } else if (ev.type === 'scrape') {
-      if (rng() < 0.4) {
-        spawnParticles([plane.pos[0], plane.pos[1] - 1, plane.pos[2]], 3, {
-          cols: ['#ffd98a', '#ff9a50'], spread: 4, vy: 4, size: 1.8, life: 0.6, grav: -9,
-        });
-      }
-    } else if (ev.type === 'crash') {
-      sound.crash();
-      spawnParticles(plane.pos, 70, {
-        cols: ['#ff9a50', '#ff5040', '#4a4a52', '#2c2c30'], spread: 11, vy: 10, size: 4.2, life: 2.2,
-      });
-      plane.roll = clamp(plane.roll, -38, 38) || 24;
-      plane.pitch = Math.min(plane.pitch, -4);
-      game.crashTimer = 2.2;
-    } else if (ev.type === 'world-edge') {
-      if (!game.edgeWarned || game.time - game.edgeWarned > 9) {
-        game.edgeWarned = game.time;
-        showBanner('EDGE OF THE CHART', 'Turn back — the mail route ends at the horizon', '#7fe3e0', 3);
-      }
-    }
-  }
-}
-
-function handleMissionEvents(events) {
-  const { plane, mission } = game;
-  for (const ev of events) {
-    if (ev === 'ring') {
-      sound.ringChime();
-      spawnParticles(plane.pos, 30, {
-        cols: ['#ffd98a', '#ffb02e', '#ffffff'], spread: 9, vy: 2, size: 2.6, life: 0.9, grav: -1,
-      });
-    } else if (ev === 'complete') {
-      sound.completeFanfare();
-      showBanner('JOB COMPLETE', 'Land her gently, then ENTER for the debrief', '#5ee08a', 4.5);
-    } else if (ev === 'found-boat') {
-      sound.ringChime();
-      showBanner('FLARE SIGHTED', 'Circle the boat low — twice round, under 170 m', '#ff8a7a', 3.6);
-    } else if (ev === 'circle') {
-      sound.ringChime();
-    }
-    void mission;
-  }
-}
-
-function handlePresses() {
-  for (const code of input.drainPresses()) {
-    if (game.mode === 'title') {
-      const idx = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(code);
-      if (idx >= 0) {
-        game.selectedMission = MISSIONS[idx].id;
-        sound.uiClick();
-      } else if (code === 'Enter' || code === 'Space') {
-        sound.ensure();
-        startMission(game.selectedMission);
-      }
-    } else if (game.mode === 'flying') {
-      if (code === 'Space') dropCrate();
-      else if (code === 'KeyG') {
-        if (game.plane.onGround && game.plane.gearDown) {
-          showBanner('GEAR LOCKED DOWN', 'Weight on wheels — retract after liftoff', '#ffb02e', 2);
+  // Pods fall, drift with the wind, burst on the ground.
+  for (const pod of state.pods) {
+    if (pod.landed) continue;
+    pod.vy -= 9.81 * dt * 0.55; // parachute
+    pod.vx += (-3.2 - pod.vx) * dt * 0.25;
+    pod.vz += (1.4 - pod.vz) * dt * 0.25;
+    pod.x += pod.vx * dt; pod.y += pod.vy * dt; pod.z += pod.vz * dt;
+    const ground = terrainHeight(pod.x, pod.z);
+    if (pod.y <= ground + 2) {
+      pod.y = ground + 2; pod.landed = true;
+      if (state.sortie === 1 && state.targetIndex < PADS.length && !pod.scored) {
+        const pad = PADS[state.targetIndex];
+        const d = Math.hypot(pod.x - pad.x, pod.z - pad.z);
+        if (d < 90) {
+          pod.scored = true;
+          const pts = Math.max(120, Math.round(520 - d * 4.4));
+          state.score += pts;
+          toast(`⬇ ${pad.name} cooled +${pts} (${Math.round(d)} m from centre)`);
+          if (d < 25) earnFeat('bullseye');
+          state.targetIndex++;
+          chime(820);
+          if (state.targetIndex >= PADS.length) toast('Village safe — land on runway 09/27');
         } else {
-          game.plane.gearDown = !game.plane.gearDown;
-          sound.gearClunk();
-          showBanner(game.plane.gearDown ? 'GEAR DOWN' : 'GEAR UP',
-            game.plane.gearDown ? 'Three greens — ready to land' : 'Clean wing, less drag', '#7fe3e0', 1.8);
+          toast(`Pod missed ${pad.name} by ${Math.round(d)} m`);
+          state.streak = 0;
         }
-      } else if (code === 'KeyC') {
-        game.cameraMode = game.cameraMode === 'chase' ? 'cockpit' : 'chase';
-        game.camSnap = true;
-        sound.uiClick();
-      } else if (code === 'KeyM') {
-        input.mouseSteer = !input.mouseSteer;
-        showBanner(input.mouseSteer ? 'MOUSE STEERING ON' : 'MOUSE STEERING OFF',
-          'Move the mouse to bank and pitch', '#7fe3e0', 2);
-      } else if (code === 'KeyP' || code === 'Escape') {
-        game.mode = 'paused';
-        sound.silence();
-      } else if (code === 'Enter') {
-        if (game.mission.complete || game.plane.crashed) game.mode = 'debrief';
-        else if (game.plane.onGround && game.plane.speed < 2 && game.mission.started) game.mode = 'debrief';
       }
-    } else if (game.mode === 'paused') {
-      if (code === 'KeyP' || code === 'Escape') game.mode = 'flying';
-      else if (code === 'Enter') startMission(game.mission.id);
-    } else if (game.mode === 'debrief') {
-      if (code === 'Enter') startMission(game.mission.id);
-      else if (code === 'Escape') toTitle();
     }
   }
+  // Feats that watch the flying itself.
+  if (p.thermal > 2.5 && p.vy > 0) {
+    state.thermalClimb += p.vy * dt;
+    if (state.thermalClimb > 60) earnFeat('thermal');
+  }
+  if (Math.abs(p.bank) > 1.3) {
+    state.knifeTime += dt;
+    if (state.knifeTime > 2) earnFeat('knife');
+  } else state.knifeTime = 0;
+  if (agl(p) < 30 && p.speed > 62 && Math.abs(p.z - 980) < 60 && Math.abs(p.x) < 520) earnFeat('lowpass');
 }
 
-function updateTitleFlight(dt) {
-  // Gentle autopilot circuit over the home island behind the title cards.
-  const plane = game.plane;
-  plane.heading = (plane.heading + dt * 2.05) % 360;
-  const basis = attitudeBasis(plane.heading, 0, 0);
-  plane.pos[0] += basis.fwd[0] * plane.speed * dt;
-  plane.pos[2] += basis.fwd[2] * plane.speed * dt;
-  plane.pos[1] = 272 + Math.sin(game.time * 0.24) * 26;
-  plane.roll = 15 + Math.sin(game.time * 0.5) * 3;
-  plane.pitch = Math.cos(game.time * 0.24) * 2.4;
-  plane.propAngle += dt * 34;
-  game.controls = { pitch: 0.1, roll: 0.3, throttleDelta: 0 };
+function readInput() {
+  const i = state.input;
+  i.pitch = (keys.has('ArrowDown') || keys.has('KeyS') ? 1 : 0)
+    - (keys.has('ArrowUp') || keys.has('KeyW') ? 1 : 0);
+  i.bank = (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0)
+    - (keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0);
+  i.throttle = (keys.has('KeyR') || keys.has('ShiftLeft') ? 1 : 0)
+    - (keys.has('KeyF') || keys.has('ControlLeft') ? 1 : 0);
+  i.brake = keys.has('KeyX');
+  return i;
 }
 
 function update(dt) {
-  game.frameDt = dt;
-  handlePresses();
-  if (game.mode === 'title') {
-    game.time += dt;
-    updateTitleFlight(dt);
-    return;
+  state.t += dt;
+  if (state.mode === 'title') { poseTitlePlane(); return; }
+  if (state.mode !== 'fly') return;
+  state.elapsed += dt;
+  const p = state.plane;
+  const env = {
+    wind: state.sortie === 1 ? [-3.2, 1.4] : [-1.6, 0.7],
+    storm: state.storm,
+  };
+  const events = stepFlight(p, readInput(), env, dt, state.refit, state.t);
+  for (const ev of events) {
+    if (ev.type === 'touchdown') {
+      if (!state.bestLanding || ev.grade.score > state.bestLanding.score) state.bestLanding = ev.grade;
+      toast(`Touchdown — grade ${ev.grade.letter} (sink ${ev.grade.sink} m/s, ${ev.grade.centre} m off centre)`);
+      if (ev.grade.letter === 'A') earnFeat('greaser');
+      state.score += ev.grade.score * 3;
+      thud();
+      const done = state.sortie === 3 || state.targetIndex >= [8, 3, 6][state.sortie];
+      if (done && state.elapsed > 20) {
+        finishSortie(`${state.sortieName} complete`, 'The village sleeps. The mountain does not.');
+      }
+    }
+    if (ev.type === 'hard-landing') {
+      toast(ev.onStrip ? `Hard arrival — hull -${ev.damage}` : `Off-field arrival — hull -${ev.damage}`);
+      thud();
+    }
+    if (ev.type === 'wrecked') finishSortie('Ember is down', 'The ash keeps her. Fly the sortie again.', 'F');
+    if (ev.type === 'liftoff') toast('Airborne');
   }
-  if (game.mode === 'paused' || game.mode === 'debrief') return;
-  game.time += dt;
-  game.crateCooldown = Math.max(0, game.crateCooldown - dt);
-  game.controls = input.read(dt);
-  const events = stepFlight(game.plane, game.controls, dt);
-  handleFlightEvents(events);
-  handleMissionEvents(updateMission(game.mission, game.plane, dt, game.time));
-  updateCrates(dt);
+  updateMissions(dt);
+  // Lightning in the front: flash, bolt, delayed thunder.
+  if (state.storm > 0.4 && Math.random() < dt * 0.22) {
+    state.lightning = 1;
+    const bx = 0.15 + Math.random() * 0.7;
+    state.bolt = [[bx, 0.05]];
+    let x = bx, y = 0.05;
+    while (y < 0.52) { x += (Math.random() - 0.5) * 0.06; y += 0.07 + Math.random() * 0.05; state.bolt.push([x, y]); }
+    setTimeout(thunder, 350 + Math.random() * 700);
+  }
+  state.lightning = Math.max(0, state.lightning - dt * 5.5);
+  updateAudio();
+}
 
-  // Exhaust puffs at high power and low speed; prop-wash dust on the strip.
-  const plane = game.plane;
-  if (!plane.crashed && plane.throttle > 0.55 && plane.speed < 30 && rng() < dt * 22) {
-    const basis = attitudeBasis(plane.heading, plane.pitch, plane.roll);
-    spawnParticles([
-      plane.pos[0] + basis.right[0] * 0.9 + basis.fwd[0] * 3.4,
-      plane.pos[1] - 0.7,
-      plane.pos[2] + basis.right[2] * 0.9 + basis.fwd[2] * 3.4,
-    ], 1, { cols: ['#cfd4d8', '#aab2b8'], spread: 1.2, vy: 0.6, size: 2.2, life: 0.9, alpha: 0.4 });
-  }
-  if (plane.onGround && plane.speed > 14 && rng() < dt * 30) {
-    spawnParticles([plane.pos[0], plane.pos[1] - 1.8, plane.pos[2]], 1, {
-      cols: ['#e8dcc0', '#c9b18a'], spread: 3, vy: 2.2, size: 2.8, life: 0.8, alpha: 0.5,
-    });
-  }
-  if (plane.crashed && rng() < dt * 16) {
-    spawnParticles(plane.pos, 1, {
-      cols: ['#3a3a42', '#55555e'], spread: 1.4, vy: 7, size: 4.6, life: 2.4, alpha: 0.55, grav: 1.5,
-    });
-  }
+// ---- synthesized sound: engine, wind, chimes, thunder, thud ----
+let audio = null;
+function ensureAudio() {
+  if (audio) { audio.ctx.resume(); return; }
+  try {
+    const ac = new (window.AudioContext || window.webkitAudioContext)();
+    const engine = ac.createOscillator(); engine.type = 'sawtooth'; engine.frequency.value = 62;
+    const engineGain = ac.createGain(); engineGain.gain.value = 0;
+    const engineFilter = ac.createBiquadFilter(); engineFilter.type = 'lowpass'; engineFilter.frequency.value = 420;
+    engine.connect(engineFilter).connect(engineGain).connect(ac.destination);
+    engine.start();
+    const noiseBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
+    const data = noiseBuf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    const wind = ac.createBufferSource(); wind.buffer = noiseBuf; wind.loop = true;
+    const windFilter = ac.createBiquadFilter(); windFilter.type = 'bandpass'; windFilter.frequency.value = 700;
+    const windGain = ac.createGain(); windGain.gain.value = 0;
+    wind.connect(windFilter).connect(windGain).connect(ac.destination);
+    wind.start();
+    audio = { ctx: ac, engine, engineGain, windGain, windFilter, noiseBuf };
+  } catch { audio = null; }
+}
+function updateAudio() {
+  if (!audio) return;
+  const p = state.plane;
+  const flying = state.mode === 'fly';
+  audio.engine.frequency.value = 48 + p.throttle * 74 + p.speed * 0.22;
+  audio.engineGain.gain.value = flying ? 0.028 + p.throttle * 0.05 : 0;
+  audio.windGain.gain.value = flying ? Math.min(0.09, p.speed / 900) : 0;
+  audio.windFilter.frequency.value = 420 + p.speed * 11;
+}
+function tone(freq, dur, gain, type = 'sine') {
+  if (!audio) return;
+  const ac = audio.ctx;
+  const osc = ac.createOscillator(); osc.type = type; osc.frequency.value = freq;
+  const g = ac.createGain();
+  g.gain.setValueAtTime(gain, ac.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + dur);
+  osc.connect(g).connect(ac.destination);
+  osc.start(); osc.stop(ac.currentTime + dur);
+}
+const chime = (f) => { tone(f, 0.5, 0.07); setTimeout(() => tone(f * 1.5, 0.6, 0.05), 90); };
+const thud = () => tone(58, 0.35, 0.16, 'triangle');
+function thunder() {
+  if (!audio) return;
+  const ac = audio.ctx;
+  const src = ac.createBufferSource(); src.buffer = audio.noiseBuf;
+  const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 130;
+  const g = ac.createGain();
+  g.gain.setValueAtTime(0.22, ac.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + 2.2);
+  src.connect(f).connect(g).connect(ac.destination);
+  src.start();
+}
 
-  // Particles integrate in every mode that advances time.
-  for (const pt of game.particles) {
-    pt.life += dt;
-    pt.vel[1] += pt.grav * dt;
-    const dragK = Math.exp(-dt * pt.drag);
-    pt.vel[0] *= dragK;
-    pt.vel[2] *= dragK;
-    pt.pos[0] += pt.vel[0] * dt;
-    pt.pos[1] += pt.vel[1] * dt;
-    pt.pos[2] += pt.vel[2] * dt;
-  }
-  game.particles = game.particles.filter((pt) => pt.life < pt.maxLife);
-
-  sound.update(plane.throttle, plane.speed, plane.stalled, plane.fuel > 0 && !plane.crashed, game.time);
-
-  if (game.crashTimer > 0) {
-    game.crashTimer -= dt;
-    if (game.crashTimer <= 0) game.mode = 'debrief';
-  }
-  if (game.debriefTimer > 0 && plane.onGround && plane.speed < 9) {
-    game.debriefTimer -= dt;
-    if (game.debriefTimer <= 0) game.mode = 'debrief';
-  }
-  // A completed job + a stopped aeroplane ends the morning politely.
-  if (game.mission.complete && plane.onGround && plane.speed < 1.5 && game.mission.landings > 0) {
-    game.mode = 'debrief';
+// ---- render ----
+function drawPods(cam) {
+  const project = projector(cam, W, H);
+  for (const pod of state.pods) {
+    const s = project([pod.x, pod.y, pod.z]);
+    if (!s) continue;
+    const r = Math.max(3, 2600 / s[2]);
+    if (!pod.landed) { // parachute canopy
+      ctx.fillStyle = '#7ce7ff';
+      ctx.beginPath(); ctx.arc(s[0], s[1] - r * 1.5, r * 1.5, Math.PI, 0); ctx.fill();
+      ctx.strokeStyle = 'rgba(230,240,255,0.7)'; ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(s[0] - r * 1.5, s[1] - r * 1.5); ctx.lineTo(s[0], s[1]);
+      ctx.moveTo(s[0] + r * 1.5, s[1] - r * 1.5); ctx.lineTo(s[0], s[1]);
+      ctx.stroke();
+    }
+    ctx.fillStyle = pod.scored ? '#7dffb0' : '#46dcff';
+    ctx.beginPath(); ctx.roundRect(s[0] - r * 0.7, s[1] - r * 0.5, r * 1.4, r, 3); ctx.fill();
   }
 }
 
 function render() {
-  const view = renderScene(ctx, WIDTH, HEIGHT, game);
-  if (game.mode === 'title') {
-    drawTitle(ctx, WIDTH, HEIGHT, game);
-  } else {
-    if (game.mode === 'debrief') {
-      // Scene only behind the panel: the airfield tells the story.
-    } else if (game.cameraMode === 'cockpit') {
-      drawHud(ctx, WIDTH, HEIGHT, game, view, { minimal: true });
-      drawCockpit(ctx, WIDTH, HEIGHT, game);
-    } else {
-      drawHud(ctx, WIDTH, HEIGHT, game, view);
-    }
-    if (game.mode === 'paused') drawPause(ctx, WIDTH, HEIGHT, game);
-    if (game.mode === 'debrief') drawDebrief(ctx, WIDTH, HEIGHT, game);
+  const p = state.plane;
+  const cam = makeCamera(p, state.mode === 'fly' || state.mode === 'pause' ? state.camera : 'chase', state.t);
+  drawSky(ctx, W, H, cam, state);
+  drawWorld(ctx, W, H, cam, state);
+  const rings = state.sortie === 0 ? RINGS : state.sortie === 2 ? GATES : null;
+  if (rings && state.mode !== 'title') {
+    rings.forEach((ring, i) => {
+      const status = i < state.targetIndex ? 'done' : i === state.targetIndex ? 'active' : 'next';
+      drawRing(ctx, W, H, cam, ring, rings[i - 1], status, state.t);
+    });
+  }
+  drawPods(cam);
+  if (!(state.camera === 'cockpit' && state.mode !== 'title')) drawPlane(ctx, W, H, cam, p, state.t);
+  drawWeather(ctx, W, H, cam, state);
+  if (state.mode === 'title') drawTitle(ctx, W, H, state);
+  else if (state.camera === 'cockpit') drawCockpit(ctx, W, H, p, state);
+  else drawHud(ctx, W, H, p, state);
+  if (state.mode === 'pause') drawPause(ctx, W, H);
+  if (state.mode === 'debrief') drawDebrief(ctx, W, H, state);
+}
+
+// ---- deterministic screenshot scenes: ?shot=cover|cockpit|storm|drop ----
+function applyShot(name) {
+  const p = state.plane;
+  state.mode = 'fly';
+  state.t = 12.4;
+  const pose = (o) => Object.assign(p, o);
+  if (name === 'cover') {
+    state.sortie = 0; state.targetIndex = 3; state.score = 1250; state.elapsed = 42;
+    state.sortieName = 'Ember Rings';
+    state.objective = SORTIES[0].objective(state);
+    pose({ x: 790, y: 575, z: 620, heading: Math.atan2(-330, 540), pitch: 0.03, bank: -0.34, speed: 59, throttle: 0.82, gear: false, fuel: 81, hull: 96, vy: 3.4 });
+    state.toast = { text: '▲ LAVA THERMAL — free lift, ring 4 over the river', at: state.t - 0.4 };
+  } else if (name === 'cockpit') {
+    state.sortie = 3; state.camera = 'cockpit'; state.score = 640; state.elapsed = 96;
+    state.sortieName = 'Free Flight';
+    state.objective = 'Final runway 09 — two white, two red: on profile';
+    pose({ x: -780, y: 104, z: 980, heading: Math.PI / 2, pitch: -0.075, bank: 0.02, speed: 37, throttle: 0.34, gear: true, flaps: true, fuel: 63, hull: 100, vy: -2.1 });
+    state.toast = { text: 'Gear down ▽ · flaps out · PAPI on profile', at: state.t - 0.4 };
+  } else if (name === 'storm') {
+    state.sortie = 2; state.targetIndex = 1; state.score = 980; state.elapsed = 71;
+    state.storm = 1; state.lightning = 0.85;
+    state.bolt = [[0.72, 0.04], [0.69, 0.16], [0.74, 0.27], [0.70, 0.39], [0.73, 0.52]];
+    state.sortieName = 'Storm Front';
+    state.objective = SORTIES[2].objective(state);
+    state.refit = REFITS[2]; state.refitIndex = 2;
+    pose({ x: -1280, y: 725, z: -1600, heading: Math.atan2(580, 150), pitch: 0.07, bank: 0.38, speed: 64, throttle: 0.9, gear: false, fuel: 58, hull: 141, vy: 1.8, gust: 4.2 });
+    state.toast = { text: '⚡ ASH FRONT — gate 2 ahead, armour holding', at: state.t - 0.4 };
+  } else if (name === 'drop') {
+    state.sortie = 1; state.targetIndex = 1; state.score = 1510; state.elapsed = 88;
+    state.sortieName = 'Coolant Drop';
+    state.objective = SORTIES[1].objective(state);
+    pose({ x: 150, y: 400, z: 120, heading: Math.atan2(460, -400), pitch: -0.02, bank: 0.3, speed: 44, throttle: 0.55, gear: false, fuel: 72, hull: 100, vy: -0.6 });
+    state.pods = [{ x: 540, y: 265, z: 500, vx: 20, vy: -6, vz: 18, landed: false, scored: false }];
+    state.toast = { text: '⬇ Pod away — drifting onto Village green', at: state.t - 0.4 };
+  } else if (name === 'title') {
+    state.mode = 'title';
+    state.feats = new Set(['first-ring', 'thermal']);
   }
 }
 
-// Deterministic screenshot scenes (?shot=cover|cockpit|drop|landing) pose the
-// game and freeze time; normal play runs the full loop.
-const shotName = new URLSearchParams(window.location.search).get('shot');
-const shotMode = shotName ? applyShotScene(game, shotName) : false;
+const shot = new URLSearchParams(location.search).get('shot');
+if (shot) applyShot(shot);
 
-let lastStamp = performance.now();
-function frame(stamp) {
-  const dt = clamp((stamp - lastStamp) / 1000, 0, 0.05);
-  lastStamp = stamp;
-  if (!shotMode) update(dt || 1 / 60);
-  else game.frameDt = 1 / 60;
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (!shot) update(dt);
   render();
-  if (shotMode) window.__shotReady = true;
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

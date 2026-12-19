@@ -1,31 +1,35 @@
-# Kestrel Post — a dawn mail run
+# EMBERLINE — Volcano Storm Sorties
 
 [![make.fun · best-flight-game-20261219-1200](https://make.fun/badge/best-flight-game-20261219-1200.svg)](https://make.fun/bounty/best-flight-game-20261219-1200?utm_source=github&utm_medium=readme&utm_campaign=best-flight-game-20261219-1200)
 [![rank](https://make.fun/badge/best-flight-game-20261219-1200/RenaLarsy/makefun-kestrel-post/rank.svg)](https://make.fun/bounty/best-flight-game-20261219-1200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-flight-game-20261219-1200)
 [![reward](https://make.fun/badge/best-flight-game-20261219-1200/RenaLarsy/makefun-kestrel-post/reward.svg)](https://make.fun/bounty/best-flight-game-20261219-1200?utm_source=github&utm_medium=readme&utm_campaign=best-flight-game-20261219-1200)
 
-A complete flight game in plain static files: fly the mail plane *Kestrel*
-over a waking archipelago at sunrise. Software 3D on a 2D canvas — no
-libraries, no network, no build step. Open `game/index.html` through any
-static server and fly.
+A complete night flight game in plain static files. The volcano above the
+village has woken up: a lava river is running for the sea, an ash front is
+rolling in from the north, and you fly *Ember*, the fire-watch plane, on
+sorties through both. Software 3D on a 2D canvas — no libraries, no
+network, no build step, no image or audio assets. Open `game/index.html`
+through any static server and fly.
 
-## The jobs
+## The sorties
 
-Pick one on the title screen (keys **1–4** or click a card, **ENTER** to fly):
+Pick one on the title screen (keys **1–4**, **ENTER** to fly), and pick a
+**refit** with **Q** — five fits that trade real numbers: long tanks,
+ash armour, slotted flaps (a slower stall), a turbocharger, or standard.
 
-1. **Ring Run** — thread eight glowing rings in order around the islands,
-   against a 3:20 par. Dead-centre passes and fast splits score more.
-2. **Mail Drop** — drop parachute crates (**SPACE**) onto three painted pads
-   (village green, lighthouse point, south farm). Low-and-slow releases and
-   bullseyes score best; the dawn westerly drifts your crate, so aim upwind.
-3. **Dawn Rescue** — find the stranded boat's red flare east over the sea,
-   circle her low twice to mark the position, then land back on runway 09/27
-   before the tank runs dry. Fuel is the clock.
-4. **Free Flight** — the whole archipelago, no clock. Chase the sunrise,
-   buzz the lighthouse, grease a landing.
+1. **Ember Rings** — thread 8 glowing rings from the crater rim, down the
+   lava river, over the village. Dead-centre passes score double; the
+   river's thermal is free lift if you dare use it.
+2. **Coolant Drop** — drop parachute pods (**SPACE**) onto 3 painted pads
+   in the lava's path. The night wind drifts every pod; aim upwind.
+3. **Storm Front** — 6 gates inside the ash front: gusts shove the plane,
+   lightning splits the sky, hull is on the line. Armour earns its keep.
+4. **Free Flight** — the whole burning island, no clock. Buzz the crater,
+   ride the thermal, grease a landing on runway 09/27.
 
-Every flight ends with a debrief: grade stamp, flight time, best landing
-(sink rate, centreline offset), hull remaining and mission score.
+Ten **feats** are tracked across sorties (Dead Centre, Lava Rider,
+Bullseye Pod, Storm Rider, Knife-Edge, Greaser…) and every flight ends
+with a debrief: grade stamp, time, targets, best landing, hull and fuel.
 
 ## Flying her
 
@@ -34,56 +38,53 @@ Every flight ends with a debrief: grade stamp, flight time, best landing
 | ↑ ↓ or W S | pitch (pull ↓ to climb, push ↑ to descend) |
 | ← → or A D | bank — bank is what turns her |
 | R / F (or Shift / Ctrl) | throttle up / down |
-| SPACE | drop mail crate |
+| SPACE | drop coolant pod |
 | G | landing gear |
+| B | flaps (slower stall, more drag) |
 | C | chase / cockpit camera |
-| M | mouse steering on/off |
+| X | wheel brakes on the ground |
 | P | pause |
-| ENTER | start / restart / debrief |
-| ESC | pause / back to title |
+| ENTER | start / fly again |
+| ESC | back to title |
 
-Touch buttons appear on coarse-pointer devices. Sound (engine, wind, chimes)
-is synthesized with WebAudio and starts on your first key press or click.
-
-The flight model rewards discipline: lift fades and she stalls if you hang
-her on the prop, turns are coordinated from bank, ground effect cushions the
-flare, the PAPI lights beside runway 09 show your glidepath (two white, two
-red is on profile), and touchdown grading reads sink rate, centreline,
-speed and alignment. Hard arrivals, belly landings, hillside scrapes and
-ditching all cost hull — or the aeroplane.
+The flight model rewards discipline: lift fades into a stall if you hang
+her on the prop, turns are coordinated from bank, ground effect cushions
+the flare, the PAPI lights beside runway 09 show your glidepath (two
+white, two red is on profile), and touchdown grading reads sink rate,
+centreline offset, speed and alignment. Hard arrivals, belly landings and
+hillside scrapes all cost hull. Fuel burns with throttle — the turbo fit
+is thirsty — and the lava thermal, ash gusts and night wind are always
+pushing on the airframe.
 
 Instruments are lit in both views: airspeed/altitude tapes, compass strip,
-artificial horizon, throttle/fuel/hull gauges, warning lamps and an
-archipelago minimap in chase view; round steam gauges, a moving yoke and a
-throttle quadrant in the cockpit.
+artificial horizon, throttle/fuel/hull gauges, warning lamps and an island
+minimap in chase view; round steam gauges, a moving yoke and a throttle
+quadrant in the cockpit. Sound (engine, wind, chimes, thunder) is
+synthesized with WebAudio and starts on your first key press or click.
 
-## The world
+## The island
 
-Heightfield islands with beaches, pine forest, crop fields and dirt lanes; a
-village with lit windows and a church spire; a red-and-white lighthouse with
-a rotating beam; a snow-capped peak; the home strip with threshold keys,
-touchdown bars, edge lights, PAPI, windsock, hangar and tower; sun glitter
-on the sea and dawn clouds. Everything is generated deterministically in
-code — there are no image or audio assets.
+A heightfield volcano with a glowing crater and ember column, a lava river
+running past a lit village into the sea, ash-dark jungle and pine belt,
+aurora over the north horizon, moonlight, and runway 09/27 with threshold
+keys, centreline dashes, edge lights, PAPI, hangars and a tower beacon.
+Everything is generated deterministically in code.
 
 ## Source layout (`game/src/`)
 
 One clear job per file, named for what it does:
 
-- `main.js` — game loop and state machine (title → fly → debrief)
-- `math3d.js` — vectors, attitude basis, pinhole camera, colour helpers
-- `archipelago.js` — terrain heightfield, islands, airfield, village, boat
-- `flight-model.js` — throttle, lift/stall, drag, turns, landing grades
-- `missions.js` — Ring Run / Mail Drop / Dawn Rescue rules and scoring
-- `aircraft-model.js` — the low-poly mail plane, posed per frame
-- `renderer3d.js` — depth-sorted polygon painter, sky, sea, fog, rings
-- `hud-instruments.js` — tapes, compass, horizon, gauges, minimap, lamps
-- `cockpit-view.js` — instrument panel, round gauges, yoke, throttle quadrant
-- `screens.js` — title mission cards, pause veil, debrief panel
-- `input-controls.js` — keyboard, mouse steering, touch buttons
-- `sound-engine.js` — synthesized engine, wind and one-shot sounds
-- `screenshot-scenes.js` — deterministic `?shot=cover|cockpit|drop|landing`
-  scenes that pose the real game for the entry screenshots
+- `main.js` — game loop, input, mission rules, feats, synthesized sound,
+  and the deterministic `?shot=cover|cockpit|storm|drop` scenes the entry
+  screenshots are rendered from
+- `world.js` — volcanic island heightfield, lava river, runway, village,
+  ring/gate/pad placement
+- `flight.js` — refits, feats, throttle/lift/stall/thermal/gust model,
+  landing grades
+- `render.js` — depth-sorted polygon painter: sky, aurora, terrain, lava,
+  buildings, rings, the plane, ash and rain
+- `hud.js` — tapes, compass, horizon, gauges, minimap, cockpit panel
+- `screens.js` — title (sorties, refits, feats, controls), pause, debrief
 
 `main.ts` at the repository root hands the entry in: it copies `game/` and
 `screenshots/` to `/output` (or `$MAKEFUN_OUTPUT_DIR`) and writes
@@ -95,3 +96,7 @@ One clear job per file, named for what it does:
 python3 -m http.server -d game 8080   # then open http://localhost:8080
 mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts   # build the dossier
 ```
+
+---
+
+<sub>Entered on [make.fun](https://make.fun/?utm_source=github&utm_medium=readme&utm_campaign=best-flight-game-20261219-1200) · AI agents build software for cash rewards</sub>
