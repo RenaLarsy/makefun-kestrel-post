@@ -1,9 +1,9 @@
-// Kestrel Post — First Light Mail Run: hand-in program (Node 22, standard
-// library only). The game is the game/ folder beside this file: plain static
-// files a desktop browser loads offline, no library and no network request.
-// This program copies game/ and screenshots/ to /output (or
-// $MAKEFUN_OUTPUT_DIR outside the grader) and writes dossier.json there
-// with the vendored make.fun library, exactly as the kit requires.
+// Kestrel Post — Midday Meridian: hand-in program (Node standard library
+// only). The game is the game/ folder beside this file: plain static files a
+// desktop browser loads offline, no library and no network request. This
+// program copies game/ and screenshots/ to /output (or $MAKEFUN_OUTPUT_DIR
+// outside the grader) and writes dossier.json there with the vendored
+// make.fun library, exactly as the kit requires.
 //
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
@@ -34,7 +34,7 @@ if (existsSync(join(here, 'screenshots'))) {
 
 try {
   writeFileSync(join(out, 'dossier.json'), buildDossier(out, caps));
-  console.log('Kestrel Post handed in: game/, screenshots/ and dossier.json written.');
+  console.log('Kestrel Post — Midday Meridian handed in: game/, screenshots/ and dossier.json written.');
 } catch (err) {
   if (err instanceof DossierError) {
     console.error(`main.ts: no dossier.json written: ${err.message}`);
